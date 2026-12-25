@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>FRAMEPLUSE</title>
+
+<!-- FRAMEPLUSE favicon: PNG from the brand logo, with an inline SVG
+     data-URI fallback that renders if framepluse-logo.png is missing. -->
+<link rel="icon" type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238a6cff'/%3E%3Cstop offset='1' stop-color='%23ff4fa3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%230e0b1a'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='url(%23g)' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='6' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='17' r='3.2' fill='%23fff'/%3E%3Ccircle cx='45' cy='27' r='3.2' fill='%23fff'/%3E%3Ccircle cx='40' cy='44' r='3.2' fill='%23fff'/%3E%3Ccircle cx='21' cy='40' r='3.2' fill='%23fff'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/png" href="/framepluse-logo.png" onerror="this.remove()" />
+<link rel="apple-touch-icon" href="/framepluse-logo.png" />
+<meta name="description" content="FRAMEPLUSE — watch & share movies and TV series to your WhatsApp group. Watch ▸ Enjoy ▸ Repeat." />
+<meta name="theme-color" content="#0e0b1a" />
+
+<!-- Open Graph / Twitter (FRAMEPLUSE branding) -->
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="FRAMEPLUSE" />
+<meta property="og:title" content="FRAMEPLUSE" />
+<meta property="og:description" content="Watch ▸ Enjoy ▸ Repeat — movies & TV series delivered to your WhatsApp group." />
+<meta property="og:image" content="/framepluse-logo.png" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="FRAMEPLUSE" />
+<meta name="twitter:description" content="Watch ▸ Enjoy ▸ Repeat — movies & TV series delivered to your WhatsApp group." />
+<meta name="twitter:image" content="/framepluse-logo.png" />
+<meta name="twitter:theme-color" content="#0e0b1a" />
+
+<link rel="preconnect" href="https://cinesubz-api-gjty.onrender.com" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <!-- Uploadable banner slot: replace banner.jpg to change the artwork.
+       If the image is missing, the gradient fallback below shows instead. -->
+  <div class="banner">
+    <img src="banner.jpg" alt="FRAMEPLUSE banner" onerror="this.parentElement.classList.add('no-img')" />
+    <div class="banner-fade" aria-hidden="true"></div>
+  </div>
+
+  <header class="topbar">
+    <span id="req-status" class="req-status" aria-live="polite"></span>
+    <button id="bot-status" class="bot-status offline" aria-live="polite" title="WhatsApp bot status">⟳</button>
+    <div class="brand">
+      <!-- Uploadable logo slot: replace logo.webp to change the mark.
+           If no logo is uploaded, the gradient disc fallback shows instead. -->
+      <img id="brand-logo" src="logo.webp" alt="FRAMEPLUSE logo"
+           onerror="this.classList.add('no-logo'); this.removeAttribute('src');" />
+      <h1>FRAME<em>PLUSE</em></h1>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="movie" role="tab">🎬 Movies</button>
+      <button class="tab" data-tab="tv" role="tab">📺 TV Series</button>
+      <span class="tab-glider" aria-hidden="true"></span>
+    </nav>
+    <div class="searchwrap">
+      <input id="search" type="search" placeholder="Search movies / TV… (Enter to search)" autocomplete="off" />
+      <label class="all-toggle"><input type="checkbox" id="searchAll" /> all</label>
+    </div>
+  </header>
+
+  <main id="main">
+    <div id="wake-banner" class="wake hidden">
+      <span class="wake-dot"></span>
+      <span>🌙 Waking up server… / සර්වර් එක අවදි වෙනවා, පොඩ්ඩක් ඉන්න…</span>
+    </div>
+    <section id="grid-view" class="view"></section>
+    <section id="detail-view" class="view hidden"></section>
+    <section id="share-view" class="view hidden"></section>
+  </main>
+
+  <footer class="footer">
+    <nav class="footer-links">
+      <button class="flink" data-modal="privacy">Privacy Policy</button>
+      <span class="fsep">•</span>
+      <button class="flink" data-modal="terms">Terms / DMCA</button>
+    </nav>
+    <p class="fline">All movies, series, and related media rights belong to CineSubz.</p>
+    <p class="fline fdev">Develop by <b>IMALSHA NETHSARA</b></p>
+  </footer>
+
+  <div class="modal hidden" id="modal-privacy">
+    <div class="modal-card">
+      <button class="modal-x" data-close>✕</button>
+      <h3>Privacy Policy</h3>
+      <p>FRAMEPLUSE does not collect, store, or share your personal data. Any WhatsApp number you type is used only to tag you in the group post and is sent directly to the bot bridge — it is never saved by this website.</p>
+      <p>Browsing history (what you open) stays in your own browser's local cache and never leaves your device.</p>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="modal-terms">
+    <div class="modal-card">
+      <button class="modal-x" data-close>✕</button>
+      <h3>Terms / DMCA</h3>
+      <p>FRAMEPLUSE is a discovery interface only. We do not host, upload, or store any movies, series, or media files. All content, including posters and download links, is served by the third-party API.</p>
+      <p>All movies, series, and related media rights belong to CineSubz. For copyright / DMCA takedown requests, please contact the hosting provider directly.</p>
+      <p>By using this site you agree that FRAMEPLUSE and its developer are not liable for any third-party content.</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <div id="burst" class="burst" aria-hidden="true"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
