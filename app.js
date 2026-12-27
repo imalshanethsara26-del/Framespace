@@ -3,7 +3,7 @@ import { GROUP_INVITE_URL, BOT_STATUS_POLL_MS } from "./config.js";
 
 const DOWNLOAD_ERR_SI = "ඩවුන්ලෝඩ් දෝෂයක් නිසා queue එක cancel වුණා. නැවත try කරන්න.";
 const BASE_TITLE = "FRAMEPLUSE";
-const APP_BUILD = "fp-2026-12-27-12h";
+const APP_BUILD = "fp-2026-12-27-purge-12h";
 const CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000; // උපරිම පැය 12
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -46,79 +46,78 @@ function progressStart() { clearTimeout(pbarTimer); pbar?.classList.remove("done
 function progressDone() { pbar?.classList.remove("on"); pbar?.classList.add("done"); pbarTimer = setTimeout(() => pbar?.classList.remove("done"), 500); }
 function track(p) { progressStart(); p.then(progressDone, progressDone); return p; }
 
-/* ---------- 12h cache drop & storage helpers ---------- */
+/* ---------- full cache purge + 12h TTL ---------- */
 const FAV_KEY = "fp_favs_v1";
 const HIST_KEY = "fp_search_hist_v1";
 const BUILD_KEY = "fp_build_v1";
 const CACHE_META_KEY = "fp_cache_meta_v1";
+const PRESERVE_KEYS = new Set([FAV_KEY, HIST_KEY, BUILD_KEY, CACHE_META_KEY]);
 
 const readMap = k => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
 const writeMap = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-function dropExpiredCache(forceAllNonFav = false) {
-  const now = Date.now();
-  const meta = readMap(CACHE_META_KEY);
-  const nextMeta = {};
-  let changed = false;
+async function purgeAllBrowserCaches() {
+  // 1) Service Worker CacheStorage drop
+  try {
+    if ("caches" in window) {
+      const names = await caches.keys();
+      await Promise.all(names.map(n => caches.delete(n)));
+    }
+  } catch {}
 
+  // 2) sessionStorage drop (except meta)
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k && k !== CACHE_META_KEY) sessionStorage.removeItem(k);
+    }
+  } catch {}
+
+  // 3) localStorage drop (keep only favorites, history, build, meta)
+  try {
+    const toRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && !PRESERVE_KEYS.has(k)) toRemove.push(k);
+    }
+    toRemove.forEach(k => localStorage.removeItem(k));
+  } catch {}
+
+  // 4) api.js internal clear hooks if available
+  try { if (typeof api.clearCache === "function") api.clearCache(); } catch {}
+  try { if (typeof api.resetCache === "function") api.resetCache(); } catch {}
+  try { clearExpiredDownloads(); } catch {}
+}
+
+function dropExpiredCache(forcePurge = false) {
+  const now = Date.now();
+  let buildChanged = false;
   try {
     const prevBuild = localStorage.getItem(BUILD_KEY);
-    if (prevBuild && prevBuild !== APP_BUILD) forceAllNonFav = true;
+    if (prevBuild !== APP_BUILD) buildChanged = true;
     localStorage.setItem(BUILD_KEY, APP_BUILD);
   } catch {}
 
-  const keys = [];
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k) keys.push(k);
-    }
-  } catch {}
-
-  for (const k of keys) {
-    if (k === FAV_KEY || k === BUILD_KEY || k === CACHE_META_KEY) continue;
-    const isFpKey = k.startsWith("fp_") || k.startsWith("framepluse_") || k.startsWith("cinesubz_");
-    if (!isFpKey) continue;
-
-    const ts = Number(meta[k] || 0);
-    const expired = !ts || (now - ts) > CACHE_MAX_AGE_MS;
-    if (forceAllNonFav || expired) {
-      try { localStorage.removeItem(k); } catch {}
-      changed = true;
-    } else {
-      nextMeta[k] = ts;
-    }
+  if (forcePurge || buildChanged) {
+    purgeAllBrowserCaches();
+    writeMap(CACHE_META_KEY, { purgedAt: now });
+    return;
   }
 
-  if (changed || !meta[HIST_KEY]) writeMap(CACHE_META_KEY, nextMeta);
-
-  // sessionStorage caches ත් පැය 12 ට වඩා පරණ නම් drop කරන්න
-  try {
-    const sMeta = JSON.parse(sessionStorage.getItem(CACHE_META_KEY) || "{}");
-    const sNext = {};
-    for (let i = sessionStorage.length - 1; i >= 0; i--) {
-      const k = sessionStorage.key(i);
-      if (!k || k === CACHE_META_KEY) continue;
-      const ts = Number(sMeta[k] || 0);
-      if (forceAllNonFav || !ts || (now - ts) > CACHE_MAX_AGE_MS) {
-        sessionStorage.removeItem(k);
-      } else {
-        sNext[k] = ts;
-      }
-    }
-    sessionStorage.setItem(CACHE_META_KEY, JSON.stringify(sNext));
-  } catch {}
-}
-
-function touchCacheKey(key) {
   const meta = readMap(CACHE_META_KEY);
-  meta[key] = Date.now();
-  writeMap(CACHE_META_KEY, meta);
+  if (!meta.purgedAt || (now - Number(meta.purgedAt)) > CACHE_MAX_AGE_MS) {
+    purgeAllBrowserCaches();
+    writeMap(CACHE_META_KEY, { purgedAt: now });
+  }
 }
 
-function clearExpiredCacheAPI() {
-  try { clearExpiredDownloads(); } catch {}
-  dropExpiredCache(false);
+function callApiFresh(fn, ...args) {
+  if (typeof fn !== "function") return Promise.resolve([]);
+  try {
+    return fn(...args, { force: true, bypassCache: true, cacheBust: APP_BUILD });
+  } catch {
+    return fn(...args);
+  }
 }
 
 const isFav = url => !!readMap(FAV_KEY)[url];
@@ -276,10 +275,7 @@ function renderFavorites() {
 }
 
 const getHist = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY)) || []; } catch { return []; } };
-function pushHist(q) {
-  writeMap(HIST_KEY, [q, ...getHist().filter(x => x !== q)].slice(0, 8));
-  touchCacheKey(HIST_KEY);
-}
+function pushHist(q) { writeMap(HIST_KEY, [q, ...getHist().filter(x => x !== q)].slice(0, 8)); }
 function syncClearBtn() { $("#clearq")?.classList.toggle("hidden", !searchEl.value); }
 
 let suggestTimer = null;
@@ -315,7 +311,8 @@ function showHistory() {
 async function liveSuggest(q) {
   const token = ++state.suggestToken;
   try {
-    const data = state.tab === "movie" ? await api.searchMoviesCached(q) : await api.searchTvCached(q);
+    const fn = state.tab === "movie" ? api.searchMoviesCached : api.searchTvCached;
+    const data = await callApiFresh(fn, q);
     if (token !== state.suggestToken || !suggestEl) return;
     const list = normalizeList(data).slice(0, 7);
     suggestEl.innerHTML = list.length
@@ -438,7 +435,8 @@ async function goBrowse() {
   destroyHero(); showView("grid"); gridView.innerHTML = skeletonGrid();
   const type = state.tab;
   try {
-    const data = await track(type === "movie" ? api.moviesLatestCached(state.page) : api.tvLatestCached(state.page));
+    const fn = type === "movie" ? api.moviesLatestCached : api.tvLatestCached;
+    const data = await track(callApiFresh(fn, state.page));
     showWake(false);
     const list = normalizeList(data);
     gridView.innerHTML = (state.page === 1 ? buildHero(list) : "") + '<div class="grid">' + list.map(i => cardHTML(i, type)).join("") + '</div>' + pagerHTML(state.page);
@@ -455,11 +453,13 @@ async function goBrowse() {
 async function renderSearch(q) {
   destroyHero(); showView("grid"); gridView.innerHTML = skeletonGrid(8);
   try {
-    const data = await track(state.tab === "movie" ? api.searchMoviesCached(q) : api.searchTvCached(q));
+    const fn = state.tab === "movie" ? api.searchMoviesCached : api.searchTvCached;
+    const data = await track(callApiFresh(fn, q));
     showWake(false);
     let list = normalizeList(data);
     if ($("#searchAll")?.checked) {
-      const other = state.tab === "movie" ? await api.searchTvCached(q).catch(() => []) : await api.searchMoviesCached(q).catch(() => []);
+      const otherFn = state.tab === "movie" ? api.searchTvCached : api.searchMoviesCached;
+      const other = await callApiFresh(otherFn, q).catch(() => []);
       const otherType = state.tab === "movie" ? "tv" : "movie";
       list = list.concat(normalizeList(other).map(i => ({ ...i, _t: otherType })));
     }
@@ -721,10 +721,9 @@ document.addEventListener("keydown", e => {
 $$(".flink").forEach(b => b.addEventListener("click", () => $("#modal-" + b.dataset.modal)?.classList.remove("hidden")));
 $$(".modal").forEach(mo => mo.addEventListener("click", e => { if (e.target === mo || e.target.closest("[data-close]")) mo.classList.add("hidden"); }));
 
-clearExpiredCacheAPI();
+dropExpiredCache(false);
 setInterval(() => dropExpiredCache(false), 30 * 60 * 1000);
 window.addEventListener("resize", moveGlider);
 moveGlider();
 goBrowse();
 if (document.fonts?.ready) document.fonts.ready.then(moveGlider);
-
