@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="si">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -17,6 +17,15 @@
   <div class="banner">
     <img src="banner.jpg" alt="FRAMEPLUSE banner" onerror="this.parentElement.classList.add('no-img')" />
     <div class="banner-fade" aria-hidden="true"></div>
+  </div>
+
+  <div id="time-banner" class="time-banner sky-night" aria-live="polite">
+    <span id="time-ico" class="tb-ico" aria-hidden="true">🌆</span>
+    <div class="tb-copy">
+      <strong id="time-greet">Good Evening</strong>
+      <span id="time-sub">Clear night sky</span>
+    </div>
+    <span id="time-clock" class="tb-clock"></span>
   </div>
 
   <header class="topbar">
@@ -55,7 +64,7 @@
   <main id="main">
     <div id="wake-banner" class="wake hidden">
       <span class="wake-dot"></span>
-      <span>🌙 Waking up server… / සර්වර් එක අවදි වෙනවා, පොඩ්ඩක් ඉන්න…</span>
+      <span>🌙 Waking up server… Please wait…</span>
     </div>
     <section id="grid-view" class="view"></section>
     <section id="detail-view" class="view hidden"></section>
