@@ -1,10 +1,9 @@
 import { api, clearExpiredDownloads } from "./api.js";
 import { GROUP_INVITE_URL, BOT_STATUS_POLL_MS } from "./config.js";
 
-const DOWNLOAD_ERR_SI = "ඩවුන්ලෝඩ් දෝෂයක් නිසා queue එක cancel වුණා. නැවත try කරන්න.";
+const DOWNLOAD_ERR_SI = "Download error occurred. Queue cancelled, please try again.";
 const BASE_TITLE = "FRAMEPLUSE";
-const APP_BUILD = "fp-2026-12-27-purge-12h";
-const CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000; // උපරිම පැය 12
+const SPLIT_PART_SIZE_MB = 200;
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -46,85 +45,65 @@ function progressStart() { clearTimeout(pbarTimer); pbar?.classList.remove("done
 function progressDone() { pbar?.classList.remove("on"); pbar?.classList.add("done"); pbarTimer = setTimeout(() => pbar?.classList.remove("done"), 500); }
 function track(p) { progressStart(); p.then(progressDone, progressDone); return p; }
 
-/* ---------- full cache purge + 12h TTL ---------- */
-const FAV_KEY = "fp_favs_v1";
-const HIST_KEY = "fp_search_hist_v1";
-const BUILD_KEY = "fp_build_v1";
-const CACHE_META_KEY = "fp_cache_meta_v1";
-const PRESERVE_KEYS = new Set([FAV_KEY, HIST_KEY, BUILD_KEY, CACHE_META_KEY]);
+/* ---------- local time greeting banner ---------- */
+function renderTimeBanner() {
+  const banner = $("#time-banner");
+  const ico = $("#time-ico");
+  const greet = $("#time-greet");
+  const sub = $("#time-sub");
+  const clock = $("#time-clock");
+  if (!banner || !ico || !greet || !sub) return;
 
+  const now = new Date();
+  const h = now.getHours();
+  let cls = "sky-night";
+  let icon = "🌆";
+  let en = "Good Evening";
+  let desc = "Clear night sky";
+
+  if (h >= 5 && h < 12) {
+    cls = "sky-morning";
+    icon = "🌅";
+    en = "Good Morning";
+    desc = "Blue sky • Sunrise";
+  } else if (h >= 12 && h < 16) {
+    cls = "sky-afternoon";
+    icon = "☀️";
+    en = "Good Afternoon";
+    desc = "Blue sky • Midday sun";
+  } else if (h >= 16 && h < 19) {
+    cls = "sky-evening";
+    icon = "🌇";
+    en = "Good Evening";
+    desc = "Sunset sky";
+  } else {
+    cls = "sky-night";
+    icon = "🌆";
+    en = "Good Evening";
+    desc = "Dark night sky";
+  }
+
+  banner.classList.remove("sky-morning", "sky-afternoon", "sky-evening", "sky-night");
+  banner.classList.add(cls);
+  ico.textContent = icon;
+  greet.textContent = en;
+  sub.textContent = desc;
+  if (clock) {
+    clock.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+}
+renderTimeBanner();
+setInterval(renderTimeBanner, 30 * 1000);
+
+/* ---------- favorites (localStorage, no duplicate request lock) ---------- */
+const FAV_KEY = "fp_favs_v1";
 const readMap = k => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
 const writeMap = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-
-async function purgeAllBrowserCaches() {
-  // 1) Service Worker CacheStorage drop
-  try {
-    if ("caches" in window) {
-      const names = await caches.keys();
-      await Promise.all(names.map(n => caches.delete(n)));
-    }
-  } catch {}
-
-  // 2) sessionStorage drop (except meta)
-  try {
-    for (let i = sessionStorage.length - 1; i >= 0; i--) {
-      const k = sessionStorage.key(i);
-      if (k && k !== CACHE_META_KEY) sessionStorage.removeItem(k);
-    }
-  } catch {}
-
-  // 3) localStorage drop (keep only favorites, history, build, meta)
-  try {
-    const toRemove = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && !PRESERVE_KEYS.has(k)) toRemove.push(k);
-    }
-    toRemove.forEach(k => localStorage.removeItem(k));
-  } catch {}
-
-  // 4) api.js internal clear hooks if available
-  try { if (typeof api.clearCache === "function") api.clearCache(); } catch {}
-  try { if (typeof api.resetCache === "function") api.resetCache(); } catch {}
-  try { clearExpiredDownloads(); } catch {}
-}
-
-function dropExpiredCache(forcePurge = false) {
-  const now = Date.now();
-  let buildChanged = false;
-  try {
-    const prevBuild = localStorage.getItem(BUILD_KEY);
-    if (prevBuild !== APP_BUILD) buildChanged = true;
-    localStorage.setItem(BUILD_KEY, APP_BUILD);
-  } catch {}
-
-  if (forcePurge || buildChanged) {
-    purgeAllBrowserCaches();
-    writeMap(CACHE_META_KEY, { purgedAt: now });
-    return;
-  }
-
-  const meta = readMap(CACHE_META_KEY);
-  if (!meta.purgedAt || (now - Number(meta.purgedAt)) > CACHE_MAX_AGE_MS) {
-    purgeAllBrowserCaches();
-    writeMap(CACHE_META_KEY, { purgedAt: now });
-  }
-}
-
-function callApiFresh(fn, ...args) {
-  if (typeof fn !== "function") return Promise.resolve([]);
-  try {
-    return fn(...args, { force: true, bypassCache: true, cacheBust: APP_BUILD });
-  } catch {
-    return fn(...args);
-  }
-}
-
 const isFav = url => !!readMap(FAV_KEY)[url];
 function toggleFav(item) {
   const f = readMap(FAV_KEY);
-  if (f[item.url]) { delete f[item.url]; toast("Favorites වලින් අයින් කළා", ""); }
-  else { f[item.url] = { url: item.url, title: item.title, poster: item.poster, type: item.type, year: item.year || "" }; toast("❤️ Favorites වලට දැම්මා", "ok"); }
+  if (f[item.url]) { delete f[item.url]; toast("Removed from favorites", ""); }
+  else { f[item.url] = { url: item.url, title: item.title, poster: item.poster, type: item.type, year: item.year || "" }; toast("❤️ Added to favorites", "ok"); }
   writeMap(FAV_KEY, f);
   updateFavBadge();
   return !!f[item.url];
@@ -171,7 +150,7 @@ pollBotStatus();
 
 $("#dock-phone")?.addEventListener("click", () => {
   const j = lastBotStatus;
-  if (!j) return toast("📱 Bot status check කරමින්…", "");
+  if (!j) return toast("📱 Checking bot status…", "");
   const q = Number(j.queue_length ?? j.queued) || 0;
   const u = Number(j.uploading ?? j.total_active_movies) || 0;
   toast(`📱 Bot ${j.whatsapp_online ? "Online" : "Offline"} · Uploading: ${u} · Queue: ${q}`, j.whatsapp_online ? "ok" : "err");
@@ -271,9 +250,10 @@ function renderFavorites() {
   const favs = Object.values(readMap(FAV_KEY)).filter(f => f.type === state.tab);
   gridView.innerHTML = favs.length
     ? '<div class="grid">' + favs.map(f => cardHTML(f, f.type)).join("") + "</div>"
-    : '<div class="emptybox"><div class="e-ico">🫥</div><div>තවම favorites වලට දාලා නෑ.</div></div>';
+    : '<div class="emptybox"><div class="e-ico">🫥</div><div>No favorites yet.</div></div>';
 }
 
+const HIST_KEY = "fp_search_hist_v1";
 const getHist = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY)) || []; } catch { return []; } };
 function pushHist(q) { writeMap(HIST_KEY, [q, ...getHist().filter(x => x !== q)].slice(0, 8)); }
 function syncClearBtn() { $("#clearq")?.classList.toggle("hidden", !searchEl.value); }
@@ -311,8 +291,7 @@ function showHistory() {
 async function liveSuggest(q) {
   const token = ++state.suggestToken;
   try {
-    const fn = state.tab === "movie" ? api.searchMoviesCached : api.searchTvCached;
-    const data = await callApiFresh(fn, q);
+    const data = state.tab === "movie" ? await api.searchMoviesCached(q) : await api.searchTvCached(q);
     if (token !== state.suggestToken || !suggestEl) return;
     const list = normalizeList(data).slice(0, 7);
     suggestEl.innerHTML = list.length
@@ -326,7 +305,7 @@ async function liveSuggest(q) {
             '<span class="sg-t"><b>' + esc(t) + '</b><span>' + esc([y, r ? "★ " + r : ""].filter(Boolean).join(" · ")) + '</span></span>' +
             '<span class="sg-type">' + (state.tab === "movie" ? "MOVIE" : "TV") + '</span></button>';
         }).join("")
-      : '<div class="sg-head">No quick matches — Enter ඔබලා full search කරන්න</div>';
+      : '<div class="sg-head">No quick matches — press Enter for full search</div>';
     suggestEl.classList.remove("hidden");
     $$(".sg-item", suggestEl).forEach(b => b.addEventListener("click", () => { searchEl.value = q; syncClearBtn(); runSearchFromInput(); }));
   } catch {}
@@ -435,8 +414,7 @@ async function goBrowse() {
   destroyHero(); showView("grid"); gridView.innerHTML = skeletonGrid();
   const type = state.tab;
   try {
-    const fn = type === "movie" ? api.moviesLatestCached : api.tvLatestCached;
-    const data = await track(callApiFresh(fn, state.page));
+    const data = await track(type === "movie" ? api.moviesLatestCached(state.page) : api.tvLatestCached(state.page));
     showWake(false);
     const list = normalizeList(data);
     gridView.innerHTML = (state.page === 1 ? buildHero(list) : "") + '<div class="grid">' + list.map(i => cardHTML(i, type)).join("") + '</div>' + pagerHTML(state.page);
@@ -453,19 +431,17 @@ async function goBrowse() {
 async function renderSearch(q) {
   destroyHero(); showView("grid"); gridView.innerHTML = skeletonGrid(8);
   try {
-    const fn = state.tab === "movie" ? api.searchMoviesCached : api.searchTvCached;
-    const data = await track(callApiFresh(fn, q));
+    const data = await track(state.tab === "movie" ? api.searchMoviesCached(q) : api.searchTvCached(q));
     showWake(false);
     let list = normalizeList(data);
     if ($("#searchAll")?.checked) {
-      const otherFn = state.tab === "movie" ? api.searchTvCached : api.searchMoviesCached;
-      const other = await callApiFresh(otherFn, q).catch(() => []);
+      const other = state.tab === "movie" ? await api.searchTvCached(q).catch(() => []) : await api.searchMoviesCached(q).catch(() => []);
       const otherType = state.tab === "movie" ? "tv" : "movie";
       list = list.concat(normalizeList(other).map(i => ({ ...i, _t: otherType })));
     }
     gridView.innerHTML = list.length
       ? '<div class="grid">' + list.map(i => cardHTML(i, i._t || state.tab)).join("") + '</div>'
-      : '<div class="emptybox"><div class="e-ico">🔍</div><div>"' + esc(q) + '" සඳහා results නෑ</div></div>';
+      : '<div class="emptybox"><div class="e-ico">🔍</div><div>No results for "' + esc(q) + '"</div></div>';
   } catch (err) {
     showWake(false);
     gridView.innerHTML = '<div class="errbox"><div class="e-ico">😔</div><div>' + esc(err.message) + '</div></div>';
@@ -565,7 +541,7 @@ function renderMovie(item, m) {
       detailMeta(m) +
       (story ? '<div class="story clamped" id="storybox">' + esc(story) + '</div><button class="smore" id="storymore">Read full story</button>' : '') +
       (cast ? '<div class="dl-head">CAST</div><div class="cast-list">' + cast + '</div>' : '') +
-      '<div class="wa-warn">⚠️ 2GB-ට අඩු quality තෝරන්න (WhatsApp limit)</div>' +
+      '<div class="wa-warn">⚠️ Prefer qualities under 2GB (WhatsApp limit)</div>' +
       '<div class="dl-head">⬇ Qualities · ' + dlList.length + '</div>' + dlRows(dlList, "movie") + '</div></div>';
   $(".back", detailView).addEventListener("click", () => (state.mode === "search" ? renderSearch(state.query) : goBrowse()));
   $(".dfav", detailView).addEventListener("click", e => e.currentTarget.classList.toggle("on", toggleFav(item)));
@@ -588,7 +564,7 @@ function renderSeries(item, s) {
       '<button class="dfav' + (isFav(item.url) ? " on" : "") + '" aria-label="favorite">' + HEART_SVG + '</button></div>' +
       '<div><h2 class="dtitle">' + esc(s.title || item.title) + '</h2>' + detailMeta(s) +
       (meta ? '<div class="story clamped" id="storybox">' + esc(meta) + '</div><button class="smore" id="storymore">Read full story</button>' : '') +
-      '<div class="wa-warn">⚠️ 2GB-ට අඩු quality තෝරන්න (WhatsApp limit)</div>' +
+      '<div class="wa-warn">⚠️ Prefer qualities under 2GB (WhatsApp limit)</div>' +
       entries.map(([name, eps], si) => '<div class="season" data-si="' + si + '"><button class="season-head">Season ' + esc(name) + ' <span class="arr">▸</span></button><div class="episodes">' +
         (eps || []).map(ep => '<div class="ep" data-epurl="' + esc(ep?.url || ep?.link || "") + '" data-epnum="' + esc(ep?.episode || ep?.ep || "") + '" data-eptitle="' + esc(ep?.title || "") + '" data-epdate="' + esc(ep?.date || "") + '"><span><span class="epnum">E' + esc(ep?.episode || ep?.ep || "?") + '</span>' + esc(ep?.title || "") + '</span><span class="epdate">' + esc(ep?.date || "") + '</span></div>').join("") +
         '</div></div>').join("") + '</div></div>';
@@ -635,8 +611,9 @@ function openShare(p) {
   const j = state.pending;
   const displayTitle = j.type === "tv" ? formatSeriesTitle(j.title, j.season, j.episode) : j.title;
   shareView.innerHTML = '<div class="share-card"><h2>📤 Share to WhatsApp</h2><div class="share-sub">' + esc(displayTitle) + (j.quality ? ' — ' + esc(j.quality) : '') + '</div>' +
-    '<div class="gate"><span class="wa-ico">💬</span><div><b>Group එකට join වීම අනිවාර්යයි</b><a href="' + esc(GROUP_INVITE_URL) + '" target="_blank" rel="noopener">Join the group ➤</a> <button class="copy-btn" id="copyinvite">copy link</button></div></div>' +
+    '<div class="gate"><span class="wa-ico">💬</span><div><b>Joining the group is required</b><a href="' + esc(GROUP_INVITE_URL) + '" target="_blank" rel="noopener">Join the group ➤</a> <button class="copy-btn" id="copyinvite">copy link</button></div></div>' +
     '<label>WhatsApp number (optional)</label><input id="tagnum" inputmode="numeric" placeholder="07XXXXXXXX" maxlength="12">' +
+    '<label class="split-box"><input type="checkbox" id="splitParts"><span class="split-txt"><b>🧩 Split into 200MB Parts</b><small>Tick this to fix WhatsApp timeout issues and receive files in 200MB parts regardless of total size.</small></span></label>' +
     '<button class="share-big" id="sendbtn">🚀 Send to WhatsApp Group</button><div class="cooldown hidden" id="cooldown"></div><button class="back" style="margin-top:14px">‹ Back</button></div>';
   $(".back", shareView).addEventListener("click", () => showView("detail"));
   $("#copyinvite")?.addEventListener("click", () => { navigator.clipboard?.writeText(GROUP_INVITE_URL); toast("Link copied ✓", "ok"); });
@@ -657,6 +634,7 @@ async function submitShare() {
   const j = state.pending;
   if (!j) { btn.disabled = false; return; }
   launchJetToPhone(btn);
+  const splitParts = !!$("#splitParts")?.checked;
   const finalTitle = j.type === "tv" ? formatSeriesTitle(j.title, j.season, j.episode) : j.title;
   const payload = {
     title: finalTitle,
@@ -665,6 +643,9 @@ async function submitShare() {
     sourceUrl: j.sourceUrl,
     tagNumber: normalizeSLNumber($("#tagnum")?.value.trim()),
     posterUrl: j.posterUrl || "",
+    splitParts,
+    splitMode: splitParts ? "200mb" : "single",
+    partSizeMb: splitParts ? SPLIT_PART_SIZE_MB : undefined,
   };
   try {
     if (j.sourceUrl) {
@@ -673,7 +654,7 @@ async function submitShare() {
     }
     const { status, json } = await api.sendToBot(payload);
     if (status === 202 || json?.queue_position || json?.position) {
-      toast("🎉 Queue #" + (json?.queue_position ?? json?.position ?? "?") + " ට වැටුණා", "ok");
+      toast("🎉 Added to Queue #" + (json?.queue_position ?? json?.position ?? "?") + (splitParts ? " (200MB parts)" : ""), "ok");
       setTimeout(() => showView("detail"), 1200);
     } else if (status === 429) {
       toast(json?.message_si || "Rate limit reached", "err");
@@ -721,8 +702,7 @@ document.addEventListener("keydown", e => {
 $$(".flink").forEach(b => b.addEventListener("click", () => $("#modal-" + b.dataset.modal)?.classList.remove("hidden")));
 $$(".modal").forEach(mo => mo.addEventListener("click", e => { if (e.target === mo || e.target.closest("[data-close]")) mo.classList.add("hidden"); }));
 
-dropExpiredCache(false);
-setInterval(() => dropExpiredCache(false), 30 * 60 * 1000);
+clearExpiredDownloads();
 window.addEventListener("resize", moveGlider);
 moveGlider();
 goBrowse();
